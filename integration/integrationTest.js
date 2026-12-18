@@ -14,6 +14,11 @@
  * ⚠️  Run only on your own VM. Never against external systems.
  */
 
+// Legacy script retained for historical reference. Unsafe lab tests are disabled.
+if (require.main === module) {
+    console.error('Legacy live integration script disabled. Run npm run test:security for isolated tests.');
+    process.exit(1);
+}
 const { execSync, exec } = require('child_process');
 const util   = require('util');
 const http   = require('http');
@@ -309,7 +314,7 @@ async function main() {
     console.log(`\n${allPassed ? COLORS.green + '✓ All tests passed!' : COLORS.red + '✗ Some tests failed.'} ${COLORS.reset}\n`);
 }
 
-main().catch(err => {
+if (require.main === module) main().catch(err => {
     console.error('Fatal:', err.message);
     process.exit(1);
 });

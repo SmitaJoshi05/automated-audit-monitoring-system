@@ -183,15 +183,19 @@ async function profileAll() {
             console.log(`[profiler] cycle complete — processed ${total} active IPs`);
         }
     } catch (err) {
-        console.error('[profiler] ERROR:', err.message);
+        console.error('[profiler] processing failed');
+        throw err;
     }
 }
 
 if (require.main === module) {
     console.log('[profiler] behavioral profiling engine starting...');
     console.log(`[profiler] analysis window: ${CONFIG.ANALYSIS_WINDOW_SECONDS}s, poll: ${CONFIG.POLL_INTERVAL_MS / 1000}s`);
-    profileAll();
-    setInterval(profileAll, CONFIG.POLL_INTERVAL_MS);
+    const tick = async () => {
+        try { await profileAll(); } catch {}
+        setTimeout(tick, CONFIG.POLL_INTERVAL_MS);
+    };
+    tick();
 }
 
 module.exports = { profileAll, CONFIG };

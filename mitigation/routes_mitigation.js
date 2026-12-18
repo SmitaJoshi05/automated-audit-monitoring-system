@@ -1,90 +1,42 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../database/db');
-const { runMitigation, runUnblockExpired, CONFIG } = require('../mitigation/mitigationEngine');
+const {canonicalIP,queryLimit,enumValue} = require('../security/api');
+const {runMitigation} = require('./mitigationEngine');
+const {createPolicy} = require('./policy');
 
-router.get('/mitigations', async (req, res) => {
-    const action = req.query.action;
-    const limit = Math.min(parseInt(req.query.limit) || 50, 200);
-    let sql = 'SELECT * FROM mitigations';
-    const args = [];
-
-    if (action) {
-        sql += ' WHERE action = ?';
-        args.push(action.toUpperCase());
-    }
-    sql += ' ORDER BY actioned_at DESC LIMIT ?';
-    args.push(limit);
-
-    try {
-        const [rows] = await db.query(sql, args);
-        return res.json(rows);
-    } catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
+router.get('/mitigations',async(req,res)=>{
+    const limit=queryLimit(req.query.limit), action=enumValue(req.query.action,['BLOCK','UNBLOCK','WHITELIST_SKIP']);
+    if(limit===null||action===null) return res.status(400).json({error:'Invalid limit or action'});
+    try{
+        const [rows]=await db.query('SELECT * FROM mitigations'+(action?' WHERE action = ?':'')+' ORDER BY actioned_at DESC LIMIT ?',action?[action,limit]:[limit]);
+        res.json(rows);
+    }catch{res.status(500).json({error:'Database error'});}
 });
-
-router.get('/mitigations/active', async (req, res) => {
-    try {
-        const [rows] = await db.query(`
-            SELECT   m.source_ip,
-                     m.trigger_score,
-                     m.trigger_level,
-                     m.ban_duration_s,
-                     m.unblock_at,
-                     m.actioned_at AS blocked_at,
-                     m.note
-            FROM     mitigations m
-            WHERE    m.action     = 'BLOCK'
-              AND    (m.unblock_at IS NULL OR m.unblock_at > NOW())
-              AND    m.source_ip NOT IN (
-                         SELECT source_ip FROM mitigations
-                         WHERE  action = 'UNBLOCK'
-                           AND  actioned_at > m.actioned_at
-                     )
-            ORDER BY m.actioned_at DESC
+router.get('/mitigations/active',async(req,res)=>{
+    try{
+        // Historical ledger view, not confirmation of actual firewall state.
+        const [rows]=await db.query(`
+            SELECT m.source_ip,m.trigger_score,m.trigger_level,m.ban_duration_s,m.unblock_at,m.actioned_at AS blocked_at,m.note
+            FROM mitigations m
+            WHERE m.action='BLOCK' AND (m.unblock_at IS NULL OR m.unblock_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM mitigations later WHERE later.source_ip=m.source_ip
+              AND later.action IN ('BLOCK','UNBLOCK') AND (later.actioned_at>m.actioned_at OR (later.actioned_at=m.actioned_at AND later.id>m.id)))
+            ORDER BY m.actioned_at DESC LIMIT 200
         `);
-        return res.json(rows);
-    } catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
+        res.set('X-AIMMS-Firewall-State','unverified-ledger').json(rows);
+    }catch{res.status(500).json({error:'Database error'});}
 });
-
-router.post('/mitigations/unblock/:ip', async (req, res) => {
-    const ip = req.params.ip;
-    const { exec } = require('child_process');
-    const util = require('util');
-    const execAsync = util.promisify(exec);
-
-    try {
-        await execAsync(`sudo ufw delete deny from ${ip} to any`);
-        await db.query(`
-            INSERT INTO mitigations (source_ip, action, note)
-            VALUES (?, 'UNBLOCK', 'Manual unblock via API')
-        `, [ip]);
-        return res.json({ message: `${ip} unblocked` });
-    } catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
+router.post('/mitigations/unblock/:ip',(req,res)=>{
+    if(!canonicalIP(req.params.ip))return res.status(400).json({error:'Invalid IP address'});
+    return res.status(409).json({error:'Live unblocking disabled pending ownership and rollback validation',mode:'dry-run'});
 });
-
-router.post('/mitigations/run', async (req, res) => {
-    try {
-        await runMitigation();
-        await runUnblockExpired();
-        return res.json({ message: 'mitigation cycle complete' });
-    } catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
+router.post('/mitigations/run',async(req,res)=>{
+    const result=await runMitigation();
+    return res.status(result.busy?409:200).json(result);
 });
-
-router.get('/mitigations/config', async (req, res) => {
-    return res.json({
-        block_threshold: CONFIG.BLOCK_THRESHOLD,
-        permaban_threshold: CONFIG.PERMABAN_THRESHOLD,
-        temp_ban_seconds: CONFIG.TEMP_BAN_SECONDS,
-        whitelist: [...CONFIG.WHITELIST],
-    });
+router.get('/mitigations/config',(req,res)=>{
+    const policy=createPolicy();
+    res.json({mode:'dry-run',block_threshold:policy.threshold,temp_ban_seconds:policy.duration,permanent_bans:false,live_operations:false});
 });
-
-module.exports = router;
+module.exports=router;

@@ -123,7 +123,8 @@ async function scoreAll() {
 
         return results;
     } catch (err) {
-        console.error('[scorer] ERROR:', err.message);
+        console.error('[scorer] processing failed');
+        throw err;
     }
 }
 
@@ -139,8 +140,11 @@ if (require.main === module) {
     console.log('[scorer] risk scoring engine starting...');
     console.log(`[scorer] lookback: ${LOOKBACK_MINUTES}min | poll: ${POLL_INTERVAL_MS / 1000}s`);
     console.log(`[scorer] thresholds → MEDIUM:${THRESHOLDS.MEDIUM} HIGH:${THRESHOLDS.HIGH} CRITICAL:${THRESHOLDS.CRITICAL}\n`);
-    scoreAll();
-    setInterval(scoreAll, POLL_INTERVAL_MS);
+    const tick = async () => {
+        try { await scoreAll(); } catch {}
+        setTimeout(tick, POLL_INTERVAL_MS);
+    };
+    tick();
 }
 
 module.exports = { scoreAll, getScore, computeScore, THRESHOLDS, WEIGHTS };

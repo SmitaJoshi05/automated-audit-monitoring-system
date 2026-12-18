@@ -34,7 +34,7 @@ async function runBruteForceRule() {
         }
 
     } catch (err) {
-        console.error("[RuleEngine ERROR]", err.message);
+        console.error("[RuleEngine] processing failed");
     }
 }
 

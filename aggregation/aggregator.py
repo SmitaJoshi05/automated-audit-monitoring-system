@@ -1,11 +1,17 @@
 import mysql.connector
 import time
+import os
+
+if os.environ["DB_HOST"] not in ("localhost", "127.0.0.1", "::1") and not os.getenv("DB_SSL_CA"):
+    raise ValueError("Remote database requires DB_SSL_CA")
 
 db = mysql.connector.connect(
-    host="192.168.126.1",
-    user="aimms",
-    password="root123",
-    database="aimms"
+    host=os.environ["DB_HOST"],
+    user=os.environ["DB_USER"],
+    password=os.environ["DB_PASSWORD"],
+    database=os.environ["DB_NAME"],
+    **({"ssl_ca": os.environ["DB_SSL_CA"], "ssl_verify_cert": True,
+        "ssl_verify_identity": True} if os.getenv("DB_SSL_CA") else {})
 )
 
 cursor = db.cursor()
