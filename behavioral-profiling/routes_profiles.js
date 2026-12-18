@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const {canonicalIP, queryLimit, enumValue} = require('../security/api');
 const db = require('../database/db');
 const { profileAll } = require('./behavioralProfiler');
 
@@ -20,26 +21,30 @@ router.get('/profiles', async (req, res) => {
         `);
         return res.json(rows);
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Internal error' });
     }
 });
 
 router.get('/profiles/:ip', async (req, res) => {
+    const ip = canonicalIP(req.params.ip);
+    if (!ip) return res.status(400).json({error:'Invalid IP address'});
     try {
-        const [rows] = await db.query(
+        const [rows] = await db.execute(
             'SELECT * FROM user_profiles WHERE source_ip = ? LIMIT 1',
-            [req.params.ip]
+            [ip]
         );
         if (rows.length === 0) return res.status(404).json({ error: 'IP not found' });
         return res.json(rows[0]);
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Internal error' });
     }
 });
 
 router.get('/anomalies', async (req, res) => {
-    const limit = Math.min(parseInt(req.query.limit) || 50, 200);
-    const type = req.query.type;
+    const limit = queryLimit(req.query.limit);
+    if (limit === null) return res.status(400).json({error:'Invalid limit'});
+    const type = enumValue(req.query.type,['LOGIN_SPIKE','PORT_SPIKE','ODD_HOUR']);
+    if (type === null) return res.status(400).json({error:'Invalid anomaly type'});
 
     let sql = 'SELECT * FROM anomalies';
     const args = [];
@@ -56,16 +61,16 @@ router.get('/anomalies', async (req, res) => {
         const [rows] = await db.query(sql, args);
         return res.json(rows);
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Internal error' });
     }
 });
 
 router.post('/profiler/run', async (req, res) => {
     try {
-        await profileAll();
-        return res.json({ message: 'profiling cycle complete' });
+        const result=await profileAll();
+        return res.status(result.busy?409:200).json(result);
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Internal error' });
     }
 });
 

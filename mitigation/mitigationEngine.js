@@ -1,156 +1,56 @@
-const { exec } = require('child_process');
-const util = require('util');
-const db = require('../database/db');
-const { getScore } = require('../risk-scoring/riskScorer');
-
-const execAsync = util.promisify(exec);
-
-const CONFIG = {
-    POLL_INTERVAL_MS: 15000,
-    UNBLOCK_CHECK_MS: 30000,
-    BLOCK_THRESHOLD: 90,
-    PERMABAN_THRESHOLD: 150,
-    TEMP_BAN_SECONDS: 300,
-    PERMA_BAN_SECONDS: null,
-    WHITELIST: new Set([
-        '127.0.0.1',
-        '::1',
-        '10.57.92.252'
-    ]),
-};
-
-async function blockIP(ip, permanent = false) {
-    const cmd = `sudo ufw deny from ${ip} to any`;
-    console.log(`[mitigation] 🔒 BLOCK ${permanent ? '(permanent)' : '(temp)'} → ${cmd}`);
-    try {
-        await execAsync(cmd);
-        return true;
-    } catch (err) {
-        console.error(`[mitigation] ufw block failed for ${ip}:`, err.message);
-        return false;
+const db=require('../database/db');
+const {createPolicy}=require('./policy');
+const {sqlTime,utcMs,poll}=require('../workers/windows');
+const CONFIG={POLL_INTERVAL_MS:15000,MODE:'dry-run',COOLDOWN_MS:60000,FRESH_MS:300000,SCORE_FRESH_MS:60000};
+function transitionPreview(previous,candidate,policy,now){
+    const active=previous?.state==='ACTIVE';
+    const evidence=candidate?.latest_evidence_at?utcMs(candidate.latest_evidence_at):NaN;
+    const calculated=candidate?.last_calculated?utcMs(candidate.last_calculated):NaN;
+    const eligible=Number.isFinite(evidence)&&evidence<=now&&now-evidence<=CONFIG.FRESH_MS&&
+        Number.isFinite(calculated)&&calculated<=now&&now-calculated<=CONFIG.SCORE_FRESH_MS&&
+        policy.evaluate(candidate.source_ip,candidate.total_score).action==='WOULD_BLOCK';
+    if(active){
+        if(utcMs(previous.expires_at)<=now)return {...previous,state:'EXPIRED',updated_at:sqlTime(now)};
+        if(!eligible)return {...previous,state:'CANCELLED',updated_at:sqlTime(now)};
+        return null; // Never extend an active preview.
     }
+    if(!eligible)return null;
+    if(previous&&(evidence<=utcMs(previous.evidence_at)||now-utcMs(previous.updated_at)<CONFIG.COOLDOWN_MS))return null;
+    return {source_ip:candidate.source_ip,evidence_at:sqlTime(evidence),state:'ACTIVE',trigger_score:Number(candidate.total_score),
+        started_at:sqlTime(now),expires_at:sqlTime(now+policy.duration*1000),updated_at:sqlTime(now)};
 }
-
-async function unblockIP(ip) {
-    const cmd = `sudo ufw delete deny from ${ip} to any`;
-    console.log(`[mitigation] 🔓 UNBLOCK → ${cmd}`);
-    try {
-        await execAsync(cmd);
-        return true;
-    } catch (err) {
-        console.warn(`[mitigation] ufw unblock warning for ${ip}:`, err.message);
-        return false;
-    }
+async function save(conn,row){
+    await conn.execute(`INSERT INTO mitigation_previews(source_ip,evidence_at,state,trigger_score,started_at,expires_at,updated_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE evidence_at=VALUES(evidence_at),state=VALUES(state),trigger_score=VALUES(trigger_score),started_at=VALUES(started_at),expires_at=VALUES(expires_at),updated_at=VALUES(updated_at)`,[row.source_ip,row.evidence_at,row.state,row.trigger_score,row.started_at,row.expires_at,row.updated_at]);
 }
-
-async function isCurrentlyBlocked(ip) {
-    const [rows] = await db.query(`
-        SELECT id FROM mitigations
-        WHERE  source_ip = ?
-          AND  action    = 'BLOCK'
-          AND  (unblock_at IS NULL OR unblock_at > NOW())
-        LIMIT  1
-    `, [ip]);
-    return rows.length > 0;
-}
-
-async function logMitigation(ip, action, score, level, banSeconds, note = null) {
-    const unblockAt = banSeconds
-        ? new Date(Date.now() + banSeconds * 1000).toISOString().slice(0, 19).replace('T', ' ')
-        : null;
-
-    await db.query(`
-        INSERT INTO mitigations
-            (source_ip, action, trigger_score, trigger_level, ban_duration_s, unblock_at, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    `, [ip, action, score, level, banSeconds, unblockAt, note]);
-}
-
-async function evaluateIP(ip, score, risk_level) {
-    if (CONFIG.WHITELIST.has(ip)) {
-        console.log(`[mitigation] ✅ SKIPPED (whitelisted): ${ip}`);
-        await logMitigation(ip, 'WHITELIST_SKIP', score, risk_level, null, 'IP is whitelisted');
-        return;
-    }
-
-    const alreadyBlocked = await isCurrentlyBlocked(ip);
-    if (alreadyBlocked) return;
-
-    const isPermanent = score >= CONFIG.PERMABAN_THRESHOLD;
-    const banSeconds = isPermanent ? null : CONFIG.TEMP_BAN_SECONDS;
-
-    const blocked = await blockIP(ip, isPermanent);
-    if (!blocked) return;
-
-    const note = isPermanent
-        ? `Score ${score} exceeded permanent ban threshold (${CONFIG.PERMABAN_THRESHOLD})`
-        : `Score ${score} is CRITICAL — temp ban for ${CONFIG.TEMP_BAN_SECONDS}s`;
-
-    await logMitigation(ip, 'BLOCK', score, risk_level, banSeconds, note);
-
-    console.log(
-        `[mitigation] ${isPermanent ? '🔴 PERMA-BAN' : '🟠 TEMP-BAN'} | ` +
-        `IP: ${ip} | score: ${score} | duration: ${isPermanent ? 'permanent' : CONFIG.TEMP_BAN_SECONDS + 's'}`
-    );
-}
-
-async function runMitigation() {
-    try {
-        const [rows] = await db.query(`
-            SELECT source_ip, total_score, risk_level
-            FROM   risk_scores
-            WHERE  total_score >= ?
-              AND  last_calculated > NOW() - INTERVAL 5 MINUTE
-            ORDER  BY total_score DESC
-        `, [CONFIG.BLOCK_THRESHOLD]);
-
-        for (const row of rows) {
-            await evaluateIP(row.source_ip, row.total_score, row.risk_level);
+async function runMitigation({database=db,now=Date.now(),policy=createPolicy()}={}){
+    const result=await database.lockedTransaction('mitigation',async conn=>{
+        const [rows]=await conn.execute('SELECT source_ip,total_score,risk_level,last_calculated,latest_evidence_at FROM risk_scores WHERE total_score>=? AND latest_evidence_at>=? AND last_calculated>=? ORDER BY total_score DESC LIMIT 200',[policy.threshold,sqlTime(now-CONFIG.FRESH_MS),sqlTime(now-CONFIG.SCORE_FRESH_MS)]);
+        // Load the score of every active preview separately so the candidate limit cannot cancel valid active previews.
+        const [active]=await conn.execute('SELECT p.*,r.total_score,r.last_calculated,r.latest_evidence_at FROM mitigation_previews p LEFT JOIN risk_scores r ON p.source_ip=r.source_ip WHERE p.state=\'ACTIVE\'');
+        const changes=[];
+        const known=new Set();
+        for(const p of active){
+            known.add(p.source_ip);
+            const next=transitionPreview(p,p,policy,now);
+            if(next){await save(conn,next);changes.push({source_ip:next.source_ip,state:next.state});}
         }
-    } catch (err) {
-        console.error('[mitigation] ERROR in runMitigation:', err.message);
-    }
-}
-
-async function runUnblockExpired() {
-    try {
-        const [expired] = await db.query(`
-            SELECT source_ip, trigger_score FROM mitigations
-            WHERE  action      = 'BLOCK'
-              AND  unblock_at  IS NOT NULL
-              AND  unblock_at  <= NOW()
-              AND  source_ip NOT IN (
-                  SELECT source_ip FROM mitigations
-                  WHERE  action = 'UNBLOCK'
-                    AND  actioned_at > NOW() - INTERVAL 1 HOUR
-              )
-        `);
-
-        for (const row of expired) {
-            const unblocked = await unblockIP(row.source_ip);
-            if (unblocked) {
-                await logMitigation(
-                    row.source_ip, 'UNBLOCK',
-                    row.trigger_score, null, null,
-                    'Temporary ban expired — auto-unblocked'
-                );
-                console.log(`[mitigation] ✅ AUTO-UNBLOCKED: ${row.source_ip}`);
-            }
+        for(const candidate of rows){
+            if(known.has(candidate.source_ip))continue;
+            const [old]=await conn.execute('SELECT * FROM mitigation_previews WHERE source_ip=? FOR UPDATE',[candidate.source_ip]);
+            const next=transitionPreview(old[0],candidate,policy,now);
+            if(next){await save(conn,next);changes.push({source_ip:next.source_ip,state:next.state,action:'WOULD_BLOCK',expires_at:next.expires_at});}
         }
-    } catch (err) {
-        console.error('[mitigation] ERROR in runUnblockExpired:', err.message);
-    }
+        return {mode:'dry-run',busy:false,decisions:changes};
+    });
+    return {...result,mode:'dry-run',decisions:result.decisions||[]};
 }
-
-if (require.main === module) {
-    console.log('[mitigation] mitigation engine starting...');
-    console.log(`[mitigation] BLOCK threshold: ${CONFIG.BLOCK_THRESHOLD} | PERMA threshold: ${CONFIG.PERMABAN_THRESHOLD}`);
-    console.log(`[mitigation] Temp ban: ${CONFIG.TEMP_BAN_SECONDS}s | Whitelist: ${[...CONFIG.WHITELIST].join(', ')}\n`);
-
-    runMitigation();
-    runUnblockExpired();
-    setInterval(runMitigation, CONFIG.POLL_INTERVAL_MS);
-    setInterval(runUnblockExpired, CONFIG.UNBLOCK_CHECK_MS);
+async function cancelPreview(ip,{database=db,now=Date.now()}={}){
+    return database.lockedTransaction('mitigation',async conn=>{
+        const [result]=await conn.execute("UPDATE mitigation_previews SET state='CANCELLED',updated_at=? WHERE source_ip=? AND state='ACTIVE'",[sqlTime(now),ip]);
+        return {cancelled:result.affectedRows>0};
+    });
 }
-
-module.exports = { runMitigation, runUnblockExpired, CONFIG };
+// Expiry and cancellation are reconciled by the same serialized cycle.
+async function runUnblockExpired(options){return runMitigation(options);}
+if(require.main===module)poll('mitigation',runMitigation,CONFIG.POLL_INTERVAL_MS);
+module.exports={runMitigation,runUnblockExpired,cancelPreview,transitionPreview,CONFIG};
