@@ -399,6 +399,10 @@ The local execution environment passed 38 Node.js and 10 Python regression tests
 
 Automated tests use synthetic addresses/events, in-memory packets and simulated mitigation. No live packet capture, external attack tools, production telemetry or real firewall changes are involved.
 
+## Automated security maintenance
+
+The review branch includes [dependency update configuration](.github/dependabot.yml) and an [automated security workflow](.github/workflows/security.yml) for npm and Python dependency audits and CodeQL analysis of JavaScript and Python. Scheduled checks and Dependabot version updates are intended for the default branch after merge. A successful workflow is not proof that all security alerts are resolved. See the [maintenance and release plan](docs/github-maintenance.md) for repository settings, alert triage and release criteria.
+
 ## Security considerations
 
 - Use role-specific bearer tokens with distinct high-entropy values. Tokens are compared through SHA-256 digests and timing-safe comparisons; this is not a multi-user identity or token-rotation service.
@@ -437,6 +441,7 @@ These are **proposed**, not implemented:
 - [Security hardening (Phase 2)](docs/security-hardening.md)
 - [Functional design (Phase 3)](docs/phase3-functional-improvements.md)
 - [Security policy](SECURITY.md)
+- [GitHub maintenance and release plan](docs/github-maintenance.md)
 
 ## Author and contributors
 
