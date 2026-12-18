@@ -100,7 +100,7 @@ After successful initialization, the DBA may revoke/delete the temporary initial
 
 No legacy DDL or live data has been provided, so a safe in-place data migration cannot be generated. Make an authorized verified backup, capture actual table/index metadata and grants, deploy version 1 into a new empty schema, review transformations for missing event IDs and window fields, test copy/validation against the backup, and only then switch the application. Preserve original data and historical mitigation records. Do not apply schema.sql directly to a populated database or remove historical tables to force compatibility.
 
-The API refuses to start without the version marker and required columns. A future migration should add a sequential versioned SQL file, verify preconditions, backup and test rollback. Version 1 initialization and actual SQL behavior still need an isolated MySQL integration test.
+The API refuses to start without the version marker and required columns. A future migration should add a sequential versioned SQL file, verify preconditions, backup and test rollback. Version 1 initialization and actual SQL behavior are exercised by the disposable MySQL CI job; check the recorded run for actual results.
 
 ## 4. Check configuration and run
 
@@ -132,6 +132,6 @@ npm run test:all
 bash -n integration/start-all.sh
 ```
 
-This runs security, functional and setup tests using mock DB operations, local HTTP, synthetic packets and deterministic clocks. It does not execute real DDL, open a live capture socket, run external attack utilities or modify firewall rules. The CI workflow repeats these tests, without secrets or privileged access. CI execution is distinct from the verified local test run.
+This runs security, functional and setup tests using mock DB operations, local HTTP, synthetic packets and deterministic clocks. It does not execute real DDL, open a live capture socket, run external attack utilities or modify firewall rules. The CI workflow repeats these tests and includes a separate disposable MySQL integration job. CI execution is distinct from the verified local test run. See [testing and validation](testing.md) for scope, commands and limitations.
 
 See [Phase 3 functional improvements](phase3-functional-improvements.md) for algorithms and limitations, and [security hardening](security-hardening.md) for the preceding security review.

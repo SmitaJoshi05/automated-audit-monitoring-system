@@ -15,7 +15,8 @@
     "config:check": "node scripts/config-check.js",
     "db:init": "node scripts/init-db.js",
     "test:setup": "node --test tests/setup.test.js",
-    "test:all": "npm test && npm run test:python"
+    "test:all": "npm test && npm run test:python",
+    "test:integration": "node --test integration/mysql.integration.test.js"
   },
   "name": "aimms",
   "private": true,

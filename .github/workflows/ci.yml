@@ -26,6 +26,55 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip check
       - name: Run offline regression suite
+        env:
+          AIMMS_REQUIRE_SCAPY_TESTS: "1"
         run: npm run test:all
       - name: Check supervisor syntax
         run: bash -n integration/start-all.sh
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_DATABASE: aimms_test
+          MYSQL_USER: aimms_ci
+          # Disposable fixture only; never use this identity outside the job.
+          MYSQL_PASSWORD: ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked dependencies
+        run: |
+          npm ci --ignore-scripts
+          python -m pip install -r requirements.txt
+      - name: Exercise synthetic events on disposable MySQL
+        env:
+          AIMMS_MYSQL_TEST: "1"
+          AIMMS_CONFIRM_EMPTY_DATABASE: aimms_test
+          AIMMS_MITIGATION_MODE: dry-run
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.mysql.ports[3306] }}
+          DB_NAME: aimms_test
+          DB_USER: aimms_ci
+          DB_INIT_USER: aimms_ci
+          DB_PASSWORD: ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+          DB_INIT_PASSWORD: ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+        run: npm run test:integration
