@@ -44,6 +44,7 @@ Node and Python load only service-relevant keys from the private file, without e
 | DB_HOST, DB_PORT, DB_NAME | MySQL host, port (3306), database name |
 | DB_USER, DB_PASSWORD | Restricted runtime DB account; root and example passwords rejected |
 | DB_SSL_CA | CA file required for a non-loopback DB host; hostname verification enabled |
+| DB_SERVER_PUBLIC_KEY | Optional Node.js trusted MySQL RSA public key for loopback authentication; obtain it securely from the server administrator |
 | AIMMS_AGENT_TOKEN | Ingestion role |
 | AIMMS_ANALYST_TOKEN | Read-only API role |
 | AIMMS_ADMIN_TOKEN | Administrative API role |
@@ -94,7 +95,7 @@ Use `DB_NAME=aimms_lab`, `DB_USER=aimms_app`, and the restricted account passwor
 
 The initializer verifies the selected database, acquires a named lock, checks that no tables or views exist, applies the local schema, and verifies version 1. The operator must independently ensure no other schema-changing process is running. MySQL DDL is not fully transactional; a failed initialization may leave a partial schema in the new empty database. Do not rerun over partial tables or drop a database automatically. Inspect with the DBA and use a new empty schema if needed. The script never creates or drops databases or users.
 
-After successful initialization, the DBA may revoke/delete the temporary initializer account; runtime requires only scoped SELECT, INSERT, UPDATE. For a separate aggregation account, restrict it to SELECT on network_events and worker_checkpoints, INSERT/UPDATE on traffic_summary and worker_checkpoints. A remote database connection requires certificate identity verification configured through DB_SSL_CA.
+After successful initialization, the DBA may revoke/delete the temporary initializer account; runtime requires only scoped SELECT, INSERT, UPDATE. For a separate aggregation account, restrict it to SELECT on network_events and worker_checkpoints, INSERT/UPDATE on traffic_summary and worker_checkpoints. A remote database connection requires certificate identity verification configured through DB_SSL_CA. Recent mysql2 versions reject unauthenticated RSA key retrieval during full MySQL authentication. For local connections without TLS, provide the server public authentication key via DB_SERVER_PUBLIC_KEY, obtained out of band from the DBA (not the private key). This pins password encryption only; it does not encrypt SQL traffic. Prefer verified TLS for encrypted connections. The Python connector is configured independently with DB_SSL_CA.
 
 ### Legacy database / migrations
 

@@ -27,10 +27,18 @@ test('private configuration file permissions are required',t=>{
     fs.chmodSync(file,0o644);
     assert.throws(()=>loadEnvironment(['DB_NAME'],{file,env:{}}),/private/);
 });
-test('settings validate database port, name, restricted user and TLS requirement',()=>{
+test('settings validate database port, name, restricted user and TLS requirement',t=>{
     assert.equal(dbSettings({...valid,DB_PORT:'3307'}).port,3307);
     for(const patch of [{DB_PORT:'0'},{DB_NAME:'bad-name'},{DB_USER:'root'},{DB_PASSWORD:'replace_with_example'},{DB_HOST:'db.example.test'}])
         assert.throws(()=>dbSettings({...valid,...patch}));
+    const {publicKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+    const pem=publicKey.export({type:'spki',format:'pem'});
+    const keyPath=fixture(t,pem);
+    const pinned=dbSettings({...valid,DB_SERVER_PUBLIC_KEY:keyPath});
+    assert.equal(pinned.serverPublicKey,pem);
+    assert.equal(pinned.allowPublicKeyRetrieval,false);
+    assert.throws(()=>dbSettings({...valid,DB_SERVER_PUBLIC_KEY:keyPath,DB_HOST:'db.example.test'}),/requires DB_SSL_CA/);
+    assert.throws(()=>dbSettings({...valid,DB_SERVER_PUBLIC_KEY:fixture(t,'not a key')}),/must be a trusted RSA/);
     assert.equal(dbSettings({...valid,DB_INIT_USER:'init_user',DB_INIT_PASSWORD:valid.DB_PASSWORD},{admin:true}).user,'init_user');
 });
 test('API startup settings support explicit loopback ports, reject wildcard binding',()=>{

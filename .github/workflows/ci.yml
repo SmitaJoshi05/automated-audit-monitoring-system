@@ -65,6 +65,10 @@ jobs:
         run: |
           npm ci --ignore-scripts
           python -m pip install -r requirements.txt
+      - name: Pin disposable MySQL server public authentication key
+        env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: docker cp "$MYSQL_CONTAINER_ID:/var/lib/mysql/public_key.pem" "$RUNNER_TEMP/aimms-mysql-public.pem"
       - name: Exercise synthetic events on disposable MySQL
         env:
           AIMMS_MYSQL_TEST: "1"
@@ -73,6 +77,7 @@ jobs:
           DB_HOST: 127.0.0.1
           DB_PORT: ${{ job.services.mysql.ports[3306] }}
           DB_NAME: aimms_test
+          DB_SERVER_PUBLIC_KEY: ${{ runner.temp }}/aimms-mysql-public.pem
           DB_USER: aimms_ci
           DB_INIT_USER: aimms_ci
           DB_PASSWORD: ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}
