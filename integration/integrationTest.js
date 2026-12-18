@@ -16,7 +16,7 @@
 
 // Legacy script retained for historical reference. Unsafe lab tests are disabled.
 if (require.main === module) {
-    console.error('Legacy live integration script disabled. Run npm run test:security for isolated tests.');
+    console.error('Legacy live integration script disabled. Run npm test for isolated tests.');
     process.exit(1);
 }
 const { execSync, exec } = require('child_process');

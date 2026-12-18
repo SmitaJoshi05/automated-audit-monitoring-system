@@ -1,150 +1,52 @@
-const db = require('../database/db');
-
-const WEIGHTS = {
-    BRUTE_FORCE: 20,
-    PORT_SCAN: 20,
-    LOGIN_SPIKE: 25,
-    PORT_SPIKE: 25,
-    ODD_HOUR: 15,
-};
-
-const LOOKBACK_MINUTES = 10;
-const POLL_INTERVAL_MS = 20000;
-
-const THRESHOLDS = {
-    CRITICAL: 90,
-    HIGH: 60,
-    MEDIUM: 30,
-};
-
-function getRiskLevel(score) {
-    if (score >= THRESHOLDS.CRITICAL) return 'CRITICAL';
-    if (score >= THRESHOLDS.HIGH) return 'HIGH';
-    if (score >= THRESHOLDS.MEDIUM) return 'MEDIUM';
-    return 'LOW';
-}
-
-async function getActiveIPs() {
-    const [rows] = await db.query(`
-        SELECT DISTINCT source_ip FROM (
-            SELECT source_ip FROM incidents
-            WHERE  detected_at > NOW() - INTERVAL ? MINUTE
-            UNION
-            SELECT source_ip FROM anomalies
-            WHERE  detected_at > NOW() - INTERVAL ? MINUTE
-        ) AS active
-    `, [LOOKBACK_MINUTES, LOOKBACK_MINUTES]);
-    return rows.map(r => r.source_ip);
-}
-
-async function computeScore(source_ip) {
-    const [incidentRows] = await db.query(`
-        SELECT rule_type, COUNT(*) AS cnt
-        FROM   incidents
-        WHERE  source_ip   = ?
-          AND  detected_at > NOW() - INTERVAL ? MINUTE
-        GROUP  BY rule_type
-    `, [source_ip, LOOKBACK_MINUTES]);
-
-    const [anomalyRows] = await db.query(`
-        SELECT anomaly_type, COUNT(*) AS cnt
-        FROM   anomalies
-        WHERE  source_ip   = ?
-          AND  detected_at > NOW() - INTERVAL ? MINUTE
-        GROUP  BY anomaly_type
-    `, [source_ip, LOOKBACK_MINUTES]);
-
-    let score_brute = 0;
-    let score_portscan = 0;
-    let score_anomaly = 0;
-    let score_odd_hour = 0;
-
-    for (const { rule_type, cnt } of incidentRows) {
-        if (rule_type === 'BRUTE_FORCE') score_brute += cnt * WEIGHTS.BRUTE_FORCE;
-        if (rule_type === 'PORT_SCAN') score_portscan += cnt * WEIGHTS.PORT_SCAN;
+const db=require('../database/db');
+const {poll,sqlTime}=require('../workers/windows');
+const {canonicalIP}=require('../security/api');
+const WEIGHTS={BRUTE_FORCE:20,PORT_SCAN:20,LOGIN_SPIKE:25,PORT_SPIKE:25,ODD_HOUR:15};
+const LOOKBACK_MINUTES=10,POLL_INTERVAL_MS=20000;
+const THRESHOLDS={CRITICAL:90,HIGH:60,MEDIUM:30};
+function getRiskLevel(score){return score>=THRESHOLDS.CRITICAL?'CRITICAL':score>=THRESHOLDS.HIGH?'HIGH':score>=THRESHOLDS.MEDIUM?'MEDIUM':'LOW';}
+function scoreEvidence(rows){
+    const windows=new Map();
+    let latest=null;
+    for(const r of rows){
+        if(!Object.hasOwn(WEIGHTS,r.kind))continue;
+        const window=String(r.window_start), family=r.kind==='ODD_HOUR'?'odd':['BRUTE_FORCE','LOGIN_SPIKE'].includes(r.kind)?'login':'network';
+        const key=window+'|'+family;
+        if(!windows.has(key)||WEIGHTS[r.kind]>WEIGHTS[windows.get(key)])windows.set(key,r.kind);
+        const at=String(r.detected_at);if(!latest||at>latest)latest=at;
     }
-
-    for (const { anomaly_type, cnt } of anomalyRows) {
-        if (anomaly_type === 'LOGIN_SPIKE') score_anomaly += cnt * WEIGHTS.LOGIN_SPIKE;
-        if (anomaly_type === 'PORT_SPIKE') score_anomaly += cnt * WEIGHTS.PORT_SPIKE;
-        if (anomaly_type === 'ODD_HOUR') score_odd_hour += cnt * WEIGHTS.ODD_HOUR;
+    let score_brute=0,score_portscan=0,score_anomaly=0,score_odd_hour=0,login=0,network=0;
+    for(const [key,kind] of [...windows].sort(([a],[b])=>a.localeCompare(b))){
+        const family=key.split('|').at(-1);
+        if(family==='odd'){score_odd_hour=15;continue;}
+        const current=family==='login'?login:network;
+        const points=Math.min(60-current,WEIGHTS[kind]);
+        if(family==='login')login+=points;else network+=points;
+        if(kind==='BRUTE_FORCE')score_brute+=points;else if(kind==='PORT_SCAN')score_portscan+=points;else score_anomaly+=points;
     }
-
-    const total_score = score_brute + score_portscan + score_anomaly + score_odd_hour;
-    const risk_level = getRiskLevel(total_score);
-
-    return { source_ip, score_brute, score_portscan, score_anomaly, score_odd_hour, total_score, risk_level };
+    const total_score=score_brute+score_portscan+score_anomaly+score_odd_hour;
+    return {score_brute,score_portscan,score_anomaly,score_odd_hour,total_score,risk_level:getRiskLevel(total_score),latest_evidence_at:latest};
 }
-
-async function saveScore(scoreData) {
-    const { source_ip, score_brute, score_portscan, score_anomaly, score_odd_hour, total_score, risk_level } = scoreData;
-
-    await db.query(`
-        INSERT INTO risk_scores
-            (source_ip, score_brute, score_portscan, score_anomaly, score_odd_hour, total_score, risk_level, last_calculated)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
-        ON DUPLICATE KEY UPDATE
-            score_brute     = VALUES(score_brute),
-            score_portscan  = VALUES(score_portscan),
-            score_anomaly   = VALUES(score_anomaly),
-            score_odd_hour  = VALUES(score_odd_hour),
-            total_score     = VALUES(total_score),
-            risk_level      = VALUES(risk_level),
-            last_calculated = NOW()
-    `, [source_ip, score_brute, score_portscan, score_anomaly, score_odd_hour, total_score, risk_level]);
-
-    if (total_score > 0) {
-        const bar = '█'.repeat(Math.min(Math.floor(total_score / 10), 10));
-        const level = risk_level.padEnd(8);
-        console.log(`[scorer] ${level} | IP: ${source_ip.padEnd(15)} | score: ${String(total_score).padStart(3)} ${bar}`);
-    }
-
-    return scoreData;
+async function evidence(conn,ip,now){
+    const since=sqlTime(now-LOOKBACK_MINUTES*60000),until=sqlTime(now);
+    const [rows]=await conn.execute(`SELECT rule_type AS kind,window_start,detected_at FROM incidents WHERE source_ip=? AND detected_at>? AND detected_at<=? UNION ALL SELECT anomaly_type AS kind,window_start,detected_at FROM anomalies WHERE source_ip=? AND detected_at>? AND detected_at<=?`,[ip,since,until,ip,since,until]);
+    return rows;
 }
-
-async function scoreAll() {
-    try {
-        const ips = await getActiveIPs();
-        if (ips.length === 0) return;
-
-        const results = await Promise.all(
-            ips.map(ip => computeScore(ip).then(saveScore))
-        );
-
-        const critical = results.filter(r => r.risk_level === 'CRITICAL');
-        const high = results.filter(r => r.risk_level === 'HIGH');
-
-        if (critical.length > 0) {
-            console.log(`[scorer] 🔴 ${critical.length} CRITICAL IP(s): ${critical.map(r => r.source_ip).join(', ')}`);
+async function computeScore(source_ip,conn=db,now=Date.now()){return {source_ip,...scoreEvidence(await evidence(conn,source_ip,now))};}
+async function scoreAll({database=db,now=Date.now()}={}){
+    return database.lockedTransaction('scorer',async conn=>{
+        const since=sqlTime(now-LOOKBACK_MINUTES*60000),until=sqlTime(now);
+        const [rows]=await conn.execute(`SELECT source_ip FROM incidents WHERE detected_at>? AND detected_at<=? UNION SELECT source_ip FROM anomalies WHERE detected_at>? AND detected_at<=? UNION SELECT source_ip FROM risk_scores WHERE total_score>0`,[since,until,since,until]);
+        let scored=0;
+        for(const row of rows){
+            const ip=canonicalIP(row.source_ip);if(!ip)continue;
+            const s=await computeScore(ip,conn,now);
+            await conn.execute(`INSERT INTO risk_scores(source_ip,score_brute,score_portscan,score_anomaly,score_odd_hour,total_score,risk_level,last_calculated,latest_evidence_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE score_brute=VALUES(score_brute),score_portscan=VALUES(score_portscan),score_anomaly=VALUES(score_anomaly),score_odd_hour=VALUES(score_odd_hour),total_score=VALUES(total_score),risk_level=VALUES(risk_level),last_calculated=VALUES(last_calculated),latest_evidence_at=VALUES(latest_evidence_at)`,[ip,s.score_brute,s.score_portscan,s.score_anomaly,s.score_odd_hour,s.total_score,s.risk_level,until,s.latest_evidence_at]);
+            scored++;
         }
-        if (high.length > 0) {
-            console.log(`[scorer] 🟠 ${high.length} HIGH IP(s): ${high.map(r => r.source_ip).join(', ')}`);
-        }
-
-        return results;
-    } catch (err) {
-        console.error('[scorer] processing failed');
-        throw err;
-    }
+        return {scored,busy:false};
+    });
 }
-
-async function getScore(source_ip) {
-    const [rows] = await db.query(
-        'SELECT * FROM risk_scores WHERE source_ip = ? LIMIT 1',
-        [source_ip]
-    );
-    return rows[0] || null;
-}
-
-if (require.main === module) {
-    console.log('[scorer] risk scoring engine starting...');
-    console.log(`[scorer] lookback: ${LOOKBACK_MINUTES}min | poll: ${POLL_INTERVAL_MS / 1000}s`);
-    console.log(`[scorer] thresholds → MEDIUM:${THRESHOLDS.MEDIUM} HIGH:${THRESHOLDS.HIGH} CRITICAL:${THRESHOLDS.CRITICAL}\n`);
-    const tick = async () => {
-        try { await scoreAll(); } catch {}
-        setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
-}
-
-module.exports = { scoreAll, getScore, computeScore, THRESHOLDS, WEIGHTS };
+async function getScore(source_ip){const [rows]=await db.execute('SELECT * FROM risk_scores WHERE source_ip=? LIMIT 1',[source_ip]);return rows[0]||null;}
+if(require.main===module)poll('scorer',scoreAll,POLL_INTERVAL_MS);
+module.exports={scoreAll,getScore,computeScore,scoreEvidence,THRESHOLDS,WEIGHTS};

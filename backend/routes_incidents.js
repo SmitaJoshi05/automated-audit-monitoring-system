@@ -21,4 +21,8 @@ router.get('/incidents', async (req, res) => {
     }
 });
 
+router.post('/incidents/run-rules', async (req,res)=>{
+    const result=await require('../detection/rule_engine').runAllRules();
+    return res.status(result.busy?409:200).json(result);
+});
 module.exports = router;

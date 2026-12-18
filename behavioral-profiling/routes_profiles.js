@@ -67,8 +67,8 @@ router.get('/anomalies', async (req, res) => {
 
 router.post('/profiler/run', async (req, res) => {
     try {
-        await profileAll();
-        return res.json({ message: 'profiling cycle complete' });
+        const result=await profileAll();
+        return res.status(result.busy?409:200).json(result);
     } catch (err) {
         return res.status(500).json({ error: 'Internal error' });
     }

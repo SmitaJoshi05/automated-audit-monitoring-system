@@ -24,8 +24,8 @@ function createApp(tokens = loadTokens()) {
     const values = authEvent(req.body);
     if (!values) return res.status(400).json({error:'Invalid authentication event'});
     try {
-      await db.execute('INSERT INTO events (event_type, source_ip, username, message) VALUES (?, ?, ?, ?)', values);
-      res.status(201).json({message:'Event stored'});
+      await db.execute('INSERT INTO events (event_type, source_ip, username, message,event_id,created_at) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE event_id=event_id', values);
+      res.status(201).json({message:'Event accepted'});
     } catch { res.status(500).json({error:'Database error'}); }
   });
   app.use('/api', (req,res,next)=>{

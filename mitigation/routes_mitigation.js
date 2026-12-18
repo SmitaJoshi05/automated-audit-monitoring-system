@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database/db');
 const {canonicalIP,queryLimit,enumValue} = require('../security/api');
-const {runMitigation} = require('./mitigationEngine');
+const {runMitigation,cancelPreview} = require('./mitigationEngine');
 const {createPolicy} = require('./policy');
 
 router.get('/mitigations',async(req,res)=>{
@@ -19,7 +19,7 @@ router.get('/mitigations/active',async(req,res)=>{
         const [rows]=await db.query(`
             SELECT m.source_ip,m.trigger_score,m.trigger_level,m.ban_duration_s,m.unblock_at,m.actioned_at AS blocked_at,m.note
             FROM mitigations m
-            WHERE m.action='BLOCK' AND (m.unblock_at IS NULL OR m.unblock_at > NOW())
+            WHERE m.action='BLOCK' AND (m.unblock_at IS NULL OR m.unblock_at > UTC_TIMESTAMP())
             AND NOT EXISTS (SELECT 1 FROM mitigations later WHERE later.source_ip=m.source_ip
               AND later.action IN ('BLOCK','UNBLOCK') AND (later.actioned_at>m.actioned_at OR (later.actioned_at=m.actioned_at AND later.id>m.id)))
             ORDER BY m.actioned_at DESC LIMIT 200
@@ -27,9 +27,17 @@ router.get('/mitigations/active',async(req,res)=>{
         res.set('X-AIMMS-Firewall-State','unverified-ledger').json(rows);
     }catch{res.status(500).json({error:'Database error'});}
 });
-router.post('/mitigations/unblock/:ip',(req,res)=>{
-    if(!canonicalIP(req.params.ip))return res.status(400).json({error:'Invalid IP address'});
-    return res.status(409).json({error:'Live unblocking disabled pending ownership and rollback validation',mode:'dry-run'});
+router.get('/mitigations/previews',async(req,res)=>{
+    const [rows]=await db.query('SELECT * FROM mitigation_previews ORDER BY updated_at DESC LIMIT 200');
+    res.json({mode:'dry-run',previews:rows});
+});
+router.post('/mitigations/unblock/:ip',async(req,res)=>{
+    const ip=canonicalIP(req.params.ip);
+    if(!ip)return res.status(400).json({error:'Invalid IP address'});
+    const result=await cancelPreview(ip);
+    if(result.busy)return res.status(409).json({error:'Mitigation worker busy',mode:'dry-run'});
+    if(!result.cancelled)return res.status(404).json({error:'No active simulated mitigation',mode:'dry-run'});
+    return res.json({mode:'dry-run',cancelled:true,live_operations:false});
 });
 router.post('/mitigations/run',async(req,res)=>{
     const result=await runMitigation();

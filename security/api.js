@@ -1,5 +1,5 @@
 'use strict';
-const { createHash, timingSafeEqual } = require('node:crypto');
+const { createHash, timingSafeEqual, randomUUID } = require('node:crypto');
 const { isIP } = require('node:net');
 
 const ROLES = ['AGENT', 'ANALYST', 'ADMIN'];
@@ -58,12 +58,18 @@ function canonicalIP(value) {
 }
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const bounded = (v,n) => typeof v === 'string' && v.length <= n && !/[\u0000-\u001f\u007f]/.test(v);
+function eventID(value) {
+    if(value===undefined)return randomUUID();
+    return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)?value.toLowerCase():null;
+}
 function authEvent(value) {
     if (!plain(value) || value.event_type !== 'failed_login') return null;
     const ip = canonicalIP(value.source_ip);
     if (!ip || (value.username != null && !bounded(value.username,128)) ||
         (value.message != null && !bounded(value.message,2048))) return null;
-    return [value.event_type, ip, value.username ?? null, value.message ?? null];
+    const id=eventID(value.event_id),time=timestamp(value.timestamp);
+    if(!id||!time)return null;
+    return [value.event_type, ip, value.username ?? null, value.message ?? null,id,time];
 }
 function timestamp(value) {
     if (value === undefined) return new Date().toISOString().slice(0,19).replace('T',' ');
@@ -82,7 +88,11 @@ function networkEvents(value) {
         const src = canonicalIP(item.source_ip), dst = canonicalIP(item.dest_ip), time = timestamp(item.timestamp);
         if (!src || !dst || !time || !['TCP','UDP'].includes(item.protocol) ||
             !Number.isInteger(item.port) || item.port < 1 || item.port > 65535) return null;
-        rows.push([src,dst,item.port,item.protocol,time]);
+        const id=eventID(item.event_id),length=item.packet_length??null;
+        if(!id||(length!==null&&(!Number.isInteger(length)||length<1||length>65535)))return null;
+        const attempt=item.connection_attempt??null;
+        if(attempt!==null&&typeof attempt!=='boolean')return null;
+        rows.push([src,dst,item.port,item.protocol,time,id,length,attempt===null?null:Number(attempt)]);
     }
     return rows;
 }

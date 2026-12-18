@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {canonicalIP, queryLimit, enumValue} = require('../security/api');
 const db = require('../database/db');
-const { scoreAll, computeScore, THRESHOLDS, WEIGHTS } = require('./riskScorer');
+const { scoreAll, THRESHOLDS, WEIGHTS } = require('./riskScorer');
 
 router.get('/risk-scores', async (req, res) => {
     const level = enumValue(req.query.level,['LOW','MEDIUM','HIGH','CRITICAL']);
@@ -60,8 +60,8 @@ router.get('/risk-scores/summary/counts', async (req, res) => {
 
 router.post('/risk-scores/recalculate', async (req, res) => {
     try {
-        const results = await scoreAll();
-        return res.json({ scored: results ? results.length : 0 });
+        const result = await scoreAll();
+        return res.status(result.busy?409:200).json(result);
     } catch (err) {
         return res.status(500).json({ error: 'Internal error' });
     }

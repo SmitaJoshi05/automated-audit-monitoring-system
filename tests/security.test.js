@@ -28,7 +28,7 @@ test('IP validation rejects option-like and malformed input and normalizes IPv6'
   assert.equal(api.canonicalIP('2001:0db8:0:0:0:0:0:1'),'2001:db8::1');
 });
 test('authentication event binds only validated scalars',()=>{
-  assert.deepEqual(api.authEvent({event_type:'failed_login',source_ip:'192.0.2.1',username:'sample'}),['failed_login','192.0.2.1','sample',null]);
+  assert.deepEqual(api.authEvent({event_type:'failed_login',source_ip:'192.0.2.1',username:'sample'}).slice(0,4),['failed_login','192.0.2.1','sample',null]);
   for(const v of [{event_type:'unknown',source_ip:'192.0.2.1'},{event_type:'failed_login',source_ip:{}},{event_type:'failed_login',source_ip:'192.0.2.1',message:'x'.repeat(2049)}])assert.equal(api.authEvent(v),null);
 });
 test('network batch validates every entry, ports, types and time',()=>{
@@ -67,8 +67,9 @@ test('HTTP authorization, validation, prepared values, dry-run and failure handl
   const calls=[];
   const dbPath=require.resolve('../database/db');
   const db={
+    async lockedTransaction(name,fn){return fn(this);},
     async query(sql,params){calls.push({sql,params}); if(sql.includes('FROM incidents')&&params?.[0]===13)throw Error('private DB diagnostic');return [[]];},
-    async execute(sql,params){calls.push({sql,params});return [sql.includes('FROM risk_scores')?[{source_ip:'198.51.100.50',total_score:150,risk_level:'CRITICAL'}]:[]];}
+    async execute(sql,params){calls.push({sql,params});const now=new Date().toISOString().slice(0,19).replace('T',' ');if(sql.startsWith('UPDATE mitigation_previews'))return [{affectedRows:0}];return [sql.includes('FROM risk_scores')?[{source_ip:'198.51.100.50',total_score:100,risk_level:'CRITICAL',latest_evidence_at:now,last_calculated:now}]:[]];}
   };
   require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:db};
   const {createApp}=require('../backend/server');
@@ -91,10 +92,10 @@ test('HTTP authorization, validation, prepared values, dry-run and failure handl
   assert.equal((await request('/api/profiles/not-ip','ANALYST')).status,400);
   assert.equal(calls.length,before);
   assert.equal((await request('/event','AGENT','POST',{event_type:'failed_login',source_ip:'192.0.2.1',username:"O'Neil"})).status,201);
-  assert.deepEqual(calls.at(-1).params,['failed_login','192.0.2.1',"O'Neil",null]);
+  assert.deepEqual(calls.at(-1).params.slice(0,4),['failed_login','192.0.2.1',"O'Neil",null]);
   assert.equal((await request('/api/network-event','AGENT','POST',{events:[{source_ip:'192.0.2.1',dest_ip:'192.0.2.2',port:22,protocol:'TCP'}]})).status,201);
-  assert.equal(calls.at(-1).params.length,5);
-  assert.equal((await request('/api/mitigations/unblock/192.0.2.1','ADMIN','POST')).status,409);
+  assert.equal(calls.at(-1).params.length,8);
+  assert.equal((await request('/api/mitigations/unblock/192.0.2.1','ADMIN','POST')).status,404);
   const preview=await request('/api/mitigations/run','ADMIN','POST');
   assert.equal(preview.status,200);
   assert.equal((await preview.json()).decisions[0].action,'WOULD_BLOCK');

@@ -8,7 +8,9 @@
   },
   "scripts": {
     "test:security": "node --test tests/security.test.js",
-    "test": "npm run test:security"
+    "test": "node --test tests/security.test.js tests/functionality.test.js",
+    "test:functional": "node --test tests/functionality.test.js",
+    "test:python": "python3 -m unittest discover -s tests -p 'test_*.py'"
   },
   "name": "aimms",
   "private": true

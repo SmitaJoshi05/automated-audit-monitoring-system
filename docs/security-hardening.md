@@ -1,5 +1,7 @@
 # Phase 2 security hardening (review branch)
 
+Updated behavior after Phase 3 is documented in [Phase 3 functional improvements](phase3-functional-improvements.md). The original phase description below records the Phase 2 state.
+
 ## Setup changes
 
 Create a private, permission-restricted root `.env` from `.env.example`. Generate three independent role tokens (for example, run `openssl rand -hex 32` independently three times and store the outputs privately). Never commit the resulting file or tokens. Example values deliberately do not work. Rotate the previously committed MySQL password before use; historical copies remain in Git history.
