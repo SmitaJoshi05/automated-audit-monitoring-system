@@ -442,6 +442,7 @@ These are **proposed**, not implemented:
 - [Functional design (Phase 3)](docs/phase3-functional-improvements.md)
 - [Security policy](SECURITY.md)
 - [GitHub maintenance and release plan](docs/github-maintenance.md)
+- [Final verification and merge review](docs/final-review.md)
 
 ## Author and contributors
 
