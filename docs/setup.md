@@ -7,7 +7,7 @@ AIMMS is an experimental security monitoring system. Firewall mitigation remains
 - Linux host or isolated VM; Bash 4.3+, GNU tail, curl, Git, and a secure clock synchronized to UTC.
 - Node.js 24.x and npm; tested with Node 24.24.0 and npm 11.21.3.
 - Python 3.12.x with venv and pip; tested with Python 3.12.16.
-- MySQL 8.0+ (real MySQL schema validation is pending Phase 5).
+- MySQL 8.x (schema initialization and the integrated pipeline were validated with MySQL 8.4 in hosted Phase 5 CI).
 - For optional real log collection: authorized read access to the selected SSH authentication log. For network collection: Scapy's packet-capture dependencies (libpcap on Linux) and appropriate capture permissions on the chosen authorized interface. Never run the API or entire supervisor as root.
 
 ## 1. Clone and install

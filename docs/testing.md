@@ -37,4 +37,8 @@ The test leaves its fixtures in the disposable database intentionally; it will r
 
 Dependency audits are time-bound database lookups, not guarantees of security. These tests do not establish detection accuracy against a representative real-world dataset, live packet collection or firewall effectiveness. Live firewall operations remain disabled. Legacy database migration and production privileges are not validated.
 
-See the pull request and GitHub Actions for actual hosted results.
+## Hosted validation record
+
+The [Phase 5 workflow run](https://github.com/SmitaJoshi05/automated-audit-monitoring-system/actions/runs/50375738375) on commit 63d6f58 completed successfully. Job logs recorded 38 Node.js regression tests, 13 Python regression tests (no skips) and one disposable MySQL integration scenario: 52 tests passed, none failed. The preceding MySQL integration attempt exposed mysql2's refusal to retrieve an untrusted authentication key; the follow-up pinned the disposable server RSA public key without enabling insecure key retrieval. The corrected hosted job passed.
+
+These are test results for the recorded revision and environment. See the pull request and newer GitHub Actions runs for subsequent results.

@@ -1,5 +1,7 @@
 # Phase 3: Functional pipeline improvements
 
+This is the historical Phase 3 design record. See [testing and validation](testing.md) for the subsequent Phase 5 hosted MySQL and Scapy-object test results, and [setup](setup.md) for current commands.
+
 ## Database compatibility
 
 The current branch requires the new MySQL 8 schema at `database/schema.sql`. Use the guarded initializer against a **new empty database** as described in the [setup guide](setup.md). Do not execute this against an existing AIMMS deployment: CREATE TABLE IF NOT EXISTS does not migrate older tables. Back up any old database and design a reviewed migration from its actual DDL before transferring records. No live database or existing records have been changed. API startup now checks that the expected columns exist; it does not verify every constraint or grant.
