@@ -7,6 +7,16 @@ if [[ "${1:-start}" != start ]]; then
   echo "Run bash integration/start-all.sh; press Ctrl+C to stop its children." >&2
   exit 2
 fi
+# Resolve the same private dotenv settings as the Node API without sourcing a shell script.
+settings="$(node scripts/config-check.js --supervisor)"
+mapfile -t config <<< "$settings"
+[[ "${config[5]:-}" == END ]] || { echo "Invalid supervisor configuration." >&2; exit 1; }
+health_url="${config[0]}"
+collectors="${config[1]}"
+python_bin="${config[2]}"
+agent_file="${config[3]}"
+aggregator_file="${config[4]}"
+umask 077
 pids=()
 cleanup(){
   trap - EXIT INT TERM
@@ -25,12 +35,10 @@ start(){
 }
 start api node backend/server.js
 # Explicitly require a healthy API before workers start.
-host="${AIMMS_BIND_HOST:-127.0.0.1}"
-[[ "$host" != ::1 ]] || host='[::1]'
 ready=0
 for _ in {1..20}; do
   if ! kill -0 "${pids[0]}" 2>/dev/null; then break; fi
-  if curl --fail --silent --max-time 1 --noproxy '*' "http://$host:${AIMMS_PORT:-3000}/" >/dev/null; then ready=1;break; fi
+  if curl --fail --silent --max-time 1 --noproxy '*' "$health_url" >/dev/null; then ready=1;break; fi
   sleep 1
 done
 [[ "$ready" == 1 ]] || { echo "API startup failed; see logs/api.log" >&2;exit 1; }
@@ -39,9 +47,17 @@ start profiler node behavioral-profiling/behavioralProfiler.js
 start scorer node risk-scoring/riskScorer.js
 start mitigation node mitigation/mitigationEngine.js
 # Collectors need explicit authorization and a private exported environment.
-if [[ "${AIMMS_START_COLLECTORS:-0}" == 1 ]]; then
-  start auth node agent/log_monitor.js
-  start aggregator "${AIMMS_PYTHON:-python3}" aggregation/aggregator.py
+if [[ "$collectors" == 1 ]]; then
+  if [[ -n "$agent_file" ]]; then
+    start auth env AIMMS_ENV_FILE="$agent_file" node agent/log_monitor.js
+  else
+    start auth node agent/log_monitor.js
+  fi
+  if [[ -n "$aggregator_file" ]]; then
+    start aggregator env AIMMS_ENV_FILE="$aggregator_file" "$python_bin" -m aggregation.aggregator
+  else
+    start aggregator "$python_bin" -m aggregation.aggregator
+  fi
 else
   echo "Authentication monitor and aggregator not started. Opt in with AIMMS_START_COLLECTORS=1 after setup."
 fi

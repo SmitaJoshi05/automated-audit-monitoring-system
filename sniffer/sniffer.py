@@ -4,15 +4,20 @@ import re
 import time
 import ipaddress
 import threading
+import sys
+from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlsplit
+if not __package__:
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from config.environment import load_environment, SENSOR_KEYS, parse_port
 if __package__:
     from .delivery import BatchDelivery
 else:
     from delivery import BatchDelivery
 
 def collector_config():
-    base = os.getenv("AIMMS_API_BASE", "http://127.0.0.1:3000")
+    base = os.getenv("AIMMS_API_BASE") or f"http://127.0.0.1:{parse_port(os.getenv('AIMMS_PORT'), 'AIMMS_PORT', 3000)}"
     url = urlsplit(base)
     token = os.environ.get("AIMMS_AGENT_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) or re.match(r"(?i)^(replace|change|example|placeholder)", token):
@@ -57,6 +62,7 @@ def packet_event(pkt, ignored, ports, layers):
                       "packet_length": size if 0 < size <= 65535 else None, "connection_attempt": attempt}
 
 def main():
+    load_environment(SENSOR_KEYS)
     import requests
     from scapy.all import sniff, IP, IPv6, TCP, UDP
     url, token = collector_config()

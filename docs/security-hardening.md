@@ -1,6 +1,6 @@
 # Phase 2 security hardening (review branch)
 
-Updated behavior after Phase 3 is documented in [Phase 3 functional improvements](phase3-functional-improvements.md). The original phase description below records the Phase 2 state.
+Updated behavior after Phase 3 is documented in [Phase 3 functional improvements](phase3-functional-improvements.md). Current install and configuration instructions are in the [setup guide](setup.md). The original phase description below records the Phase 2 state.
 
 ## Setup changes
 

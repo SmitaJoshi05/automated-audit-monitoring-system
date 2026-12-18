@@ -2,7 +2,7 @@
 
 ## Database compatibility
 
-The current branch requires the new MySQL 8 schema at `database/schema.sql`. Select a **new empty database**, then execute the file using an authorized database administrator. Do not execute this against an existing AIMMS deployment: CREATE TABLE IF NOT EXISTS does not migrate older tables. Back up any old database and design a reviewed migration from its actual DDL before transferring records. No live database or existing records have been changed. API startup now checks that the expected columns exist; it does not verify every constraint or grant.
+The current branch requires the new MySQL 8 schema at `database/schema.sql`. Use the guarded initializer against a **new empty database** as described in the [setup guide](setup.md). Do not execute this against an existing AIMMS deployment: CREATE TABLE IF NOT EXISTS does not migrate older tables. Back up any old database and design a reviewed migration from its actual DDL before transferring records. No live database or existing records have been changed. API startup now checks that the expected columns exist; it does not verify every constraint or grant.
 
 The original `packets` table is no longer used by aggregation; the actual API inserts into `network_events`. New tables are `worker_checkpoints` and `mitigation_previews`. The original mitigation ledger remains a separate, unverified historical view.
 
@@ -37,6 +37,6 @@ Live UFW ownership, privileged adapter permissions, firewall reconciliation, act
 
 ## Running and tests
 
-A provisioned database, exported collector environment and installed dependencies are prerequisites. Phase 4 will standardize complete installation and migration guidance. The foreground supervisor `bash integration/start-all.sh` starts the API and Node workers; Ctrl+C stops its own children. Set AIMMS_START_COLLECTORS=1 to include the SSH agent and aggregator when authorized and configured. Launch Scapy separately on the authorized capture host. The supervisor does not request sudo or start capture automatically.
+A provisioned database, private collector configuration and installed dependencies are prerequisites. See the [setup guide](setup.md) for installation, scoped configuration and migration guidance. The foreground supervisor `bash integration/start-all.sh` starts the API and Node workers; Ctrl+C stops its own children. Set AIMMS_START_COLLECTORS=1 to include the SSH agent and aggregator when authorized and configured. Launch Scapy separately on the authorized capture host. The supervisor does not request sudo or start capture automatically.
 
 `npm test` runs Node security and functional regression tests; `npm run test:python` runs isolated standard-library Python tests. They exercise fixtures, mocked database calls, local HTTP and deterministic clock values, not a real MySQL instance, Scapy capture or real firewall. Packet metadata extraction uses mock packet layers in this test environment; real Scapy import was blocked by unavailable network-interface permissions. The MySQL schema and real SQL execution still require a clean database validation in Phase 5.

@@ -75,3 +75,11 @@ CREATE TABLE IF NOT EXISTS traffic_summary (
 CREATE TABLE IF NOT EXISTS worker_checkpoints (
  worker_name VARCHAR(32) PRIMARY KEY, next_window DATETIME NOT NULL
 ) ENGINE=InnoDB;
+
+-- Written only after every preceding table is created successfully.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+ version INT UNSIGNED PRIMARY KEY,
+ applied_at DATETIME NOT NULL
+) ENGINE=InnoDB;
+INSERT INTO schema_migrations(version,applied_at) VALUES (1,UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version=version;

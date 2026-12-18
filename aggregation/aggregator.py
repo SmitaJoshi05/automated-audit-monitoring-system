@@ -1,6 +1,11 @@
 """Idempotent completed-minute summaries of the actual network_events ingestion table."""
 import os
 import time
+import sys
+from pathlib import Path
+if not __package__:
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from config.environment import load_environment, DB_KEYS, database_settings
 from datetime import datetime, timezone, timedelta
 
 UPSERT = """
@@ -41,15 +46,11 @@ def aggregate_cycle(db, now=None, max_windows=10):
 
 def connect():
     import mysql.connector
-    host = os.environ["DB_HOST"]
-    ca = os.getenv("DB_SSL_CA")
-    if host not in ("localhost","127.0.0.1","::1") and not ca:
-        raise ValueError("Remote database requires DB_SSL_CA")
-    return mysql.connector.connect(host=host,user=os.environ["DB_USER"],password=os.environ["DB_PASSWORD"],
-                                   database=os.environ["DB_NAME"],connection_timeout=5,
-                                   **({"ssl_ca":ca,"ssl_verify_cert":True,"ssl_verify_identity":True} if ca else {}))
+    return mysql.connector.connect(**database_settings())
 
 def main():
+    load_environment(DB_KEYS)
+    database_settings()  # fail fast on configuration, before retrying transient DB failures
     while True:
         db = None
         try:

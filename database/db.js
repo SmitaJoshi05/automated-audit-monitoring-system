@@ -1,20 +1,9 @@
-const path = require('node:path');
-require('dotenv').config({path:path.resolve(__dirname,'../.env'),quiet:true});
-const mysql = require('mysql2/promise');
+const {loadEnvironment,DB_KEYS,POLICY_KEYS,dbSettings}=require('../config/environment');
+loadEnvironment([...DB_KEYS,...POLICY_KEYS]);
+const mysql=require('mysql2/promise');
 let pool;
-function getPool() {
-    if (!pool) {
-        for (const key of ['DB_HOST','DB_USER','DB_PASSWORD','DB_NAME']) {
-            if (!process.env[key]) throw new Error('Missing database configuration: '+key);
-        }
-        if (!['localhost','127.0.0.1','::1'].includes(process.env.DB_HOST) && !process.env.DB_SSL_CA) throw new Error('Remote database requires DB_SSL_CA');
-        pool = mysql.createPool({
-            host:process.env.DB_HOST,user:process.env.DB_USER,password:process.env.DB_PASSWORD,
-            database:process.env.DB_NAME,waitForConnections:true,connectionLimit:10,
-            queueLimit:50,connectTimeout:5000,timezone:'Z',dateStrings:true,
-            ...(process.env.DB_SSL_CA ? {ssl:{ca:require('node:fs').readFileSync(process.env.DB_SSL_CA),rejectUnauthorized:true,verifyIdentity:true}} : {})
-        });
-    }
+function getPool(){
+    if(!pool)pool=mysql.createPool({...dbSettings(),waitForConnections:true,connectionLimit:10,queueLimit:50});
     return pool;
 }
 module.exports = {
@@ -24,6 +13,8 @@ module.exports = {
         const conn=await getPool().getConnection();
         try{
             // Fail early on the legacy schema rather than silently running incompatible workers.
+            const [versions]=await conn.query("SELECT version FROM schema_migrations ORDER BY version");
+            if(versions.length!==1||Number(versions[0].version)!==1)throw new Error('Unsupported AIMMS schema version');
             for(const sql of [
                 'SELECT event_id,created_at FROM events LIMIT 0',
                 'SELECT event_id,packet_length,connection_attempt FROM network_events LIMIT 0',

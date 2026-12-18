@@ -1,17 +1,27 @@
 {
   "dependencies": {
     "axios": "^1.22.0",
-    "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "mysql2": "^3.27.0"
   },
   "scripts": {
     "test:security": "node --test tests/security.test.js",
-    "test": "node --test tests/security.test.js tests/functionality.test.js",
+    "test": "node --test tests/*.test.js",
     "test:functional": "node --test tests/functionality.test.js",
-    "test:python": "python3 -m unittest discover -s tests -p 'test_*.py'"
+    "test:python": "python3 -m unittest discover -s tests -p 'test_*.py'",
+    "start": "node backend/server.js",
+    "start:all": "bash integration/start-all.sh",
+    "config:check": "node scripts/config-check.js",
+    "db:init": "node scripts/init-db.js",
+    "test:setup": "node --test tests/setup.test.js",
+    "test:all": "npm test && npm run test:python"
   },
   "name": "aimms",
-  "private": true
+  "private": true,
+  "version": "0.1.0",
+  "description": "A modular security monitoring and simulated incident response system for authorized lab environments",
+  "engines": {
+    "node": ">=24 <25"
+  }
 }

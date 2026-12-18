@@ -1,3 +1,5 @@
+const {loadEnvironment,API_KEYS}=require('../config/environment');
+loadEnvironment(API_KEYS);
 const express = require('express');
 const db = require('../database/db');
 const {loadTokens, requireRole, rateLimit, authEvent} = require('../security/api');
@@ -52,12 +54,11 @@ function createApp(tokens = loadTokens()) {
 async function start() {
   const app = createApp();
   require('../mitigation/policy').createPolicy();
-  const host = process.env.AIMMS_BIND_HOST || '127.0.0.1';
-  if (!['127.0.0.1','::1'].includes(host)) throw new Error('API must bind to loopback; use a trusted TLS reverse proxy for remote collectors.');
-  const port = Number(process.env.AIMMS_PORT || 3000);
-  if (!Number.isInteger(port)||port<1||port>65535) throw new Error('Invalid AIMMS_PORT');
+  const {host,port}=require('../config/environment').apiSettings();
   await db.checkReady();
-  app.listen(port,host,()=>console.log('AIMMS backend listening on loopback'));
+  const server=app.listen(port,host,()=>console.log('AIMMS backend listening on loopback'));
+  server.on('error',()=>{console.error('AIMMS listener failed');process.exitCode=1;db.end().catch(()=>{});});
+  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(()=>db.end().catch(()=>{})));
 }
 if (require.main === module) start().catch(()=>{console.error('AIMMS startup failed: check environment, database and token configuration');process.exitCode=1;db.end().catch(()=>{});});
 module.exports = {createApp};

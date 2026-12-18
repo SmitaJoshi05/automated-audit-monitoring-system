@@ -1,0 +1,11 @@
+# AIMMS Python runtime; resolved and clean-install verified for Python 3.12.
+# Direct dependencies
+mysql-connector-python==26.10.0
+python-dotenv==1.2.4
+requests==2.34.2
+scapy==2.8.0
+# Requests transitive dependencies: pin for reproducible installation.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.22
+urllib3==2.8.1
