@@ -446,9 +446,7 @@ These are **proposed**, not implemented:
 
 ## Author and contributors
 
-Originally developed by **Smita Joshi** ([SmitaJoshi05](https://github.com/SmitaJoshi05)), who maintains this standalone repository. The existing Git history is preserved.
-
-Historical commit authors visible on the original default branch include [SmitaJoshi05](https://github.com/SmitaJoshi05), [SomeName0](https://github.com/SomeName0) (commit author name: Upanshu Pandey), [covid19gst](https://github.com/covid19gst) and [upanshuu13](https://github.com/upanshuu13). See the [original commit history](https://github.com/SmitaJoshi05/automated-audit-monitoring-system/commits/e0206ab052e162415fcdc34c3b48bfd037a3e87b/) for attribution. These are recorded identities, not asserted component ownership or distinct real-world persons.
+Originally developed by **Smita Joshi** ([SmitaJoshi05](https://github.com/SmitaJoshi05)), who maintains this standalone repository. 
 
 ## License
 
